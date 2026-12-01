@@ -1,0 +1,41 @@
+{
+  "dataDir": "C:\\ProgramData\\win-login-watch",
+  "dedupeWindowSeconds": 3,
+  "failureStreakWindowMinutes": 5,
+  "includeWifiSsid": true,
+  "logLockEvents": false,
+  "camera": {
+    "enabled": true,
+    "captureOnFailedLogin": true,
+    "captureOnSuccessLogin": false,
+    "captureOnNextUnlockAfterFailedCapture": true,
+    "ffmpegPath": "",
+    "preferredCameras": [],
+    "ignoreCameraPatterns": [
+      "*IR*",
+      "*Virtual*",
+      "*OBS*",
+      "*Snap Camera*"
+    ],
+    "blackFrameThreshold": 12,
+    "captureTimeoutSeconds": 8
+  },
+  "retention": {
+    "days": 90,
+    "maxPhotoStorageMB": 500
+  },
+  "alerts": {
+    "alertOnFailedLogin": true,
+    "alertOnSuccessLogin": false,
+    "telegram": {
+      "enabled": false,
+      "chatId": ""
+    },
+    "webhook": {
+      "enabled": false,
+      "url": "",
+      "format": "json",
+      "includePhotoBase64": false
+    }
+  }
+}

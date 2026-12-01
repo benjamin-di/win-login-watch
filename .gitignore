@@ -1,0 +1,15 @@
+# Local runtime config and secrets
+config.json
+*.dpapi
+*.jsonl
+photos/
+bin/
+*.jpg
+*.jpeg
+*.png
+*.log
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/

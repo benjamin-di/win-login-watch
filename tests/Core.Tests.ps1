@@ -1,0 +1,196 @@
+#Requires -Version 5.1
+
+BeforeAll {
+    $repoRoot = Split-Path -Parent (Split-Path -Parent $PSCommandPath)
+    . (Join-Path $repoRoot 'src\Common.ps1')
+    . (Join-Path $repoRoot 'src\Capture-Webcam.ps1')
+    . (Join-Path $repoRoot 'src\Send-Alert.ps1')
+}
+
+Describe 'ConvertFrom-LoginEventXml' {
+    It 'parses Security 4625 failed password event' {
+        $xml = @"
+<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'>
+  <System>
+    <EventID>4625</EventID>
+    <TimeCreated SystemTime='2026-12-01T11:05:50.0000000Z'/>
+    <EventRecordID>101</EventRecordID>
+    <Channel>Security</Channel>
+    <Computer>TESTPC</Computer>
+  </System>
+  <EventData>
+    <Data Name='TargetUserName'>alice</Data>
+    <Data Name='TargetDomainName'>TESTPC</Data>
+    <Data Name='LogonType'>2</Data>
+    <Data Name='Status'>0xc000006d</Data>
+    <Data Name='SubStatus'>0xc000006a</Data>
+    <Data Name='AuthenticationPackageName'>Negotiate</Data>
+    <Data Name='IpAddress'>-</Data>
+  </EventData>
+</Event>
+"@
+        $res = ConvertFrom-LoginEventXml -EventXml $xml
+        $res.category | Should -Be 'failed_login'
+        $res.eventId | Should -Be 4625
+        $res.username | Should -Be 'TESTPC\alice'
+        $res.logonType | Should -Be 'Interactive'
+        $res.reason | Should -Be 'Wrong password'
+        $res.sourceIp | Should -Be ''
+    }
+
+    It 'parses Windows Hello 7001 failed PIN event and annotates SYSTEM quirk' {
+        $xml = @"
+<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'>
+  <System>
+    <EventID>7001</EventID>
+    <TimeCreated SystemTime='2026-12-01T11:05:50.0180567Z'/>
+    <EventRecordID>5581</EventRecordID>
+    <Channel>Microsoft-Windows-HelloForBusiness/Operational</Channel>
+    <Computer>LaptopBD</Computer>
+  </System>
+  <EventData>
+    <Data Name='UserName'>SYSTEM</Data>
+    <Data Name='UserSid'>S-1-5-18</Data>
+    <Data Name='SoftwareLockoutCounter'>2</Data>
+    <Data Name='AuthenticationErrorStatus'>0xc000006d</Data>
+    <Data Name='AuthenticationErrorSubStatus'>0xc0000380</Data>
+  </EventData>
+</Event>
+"@
+        $res = ConvertFrom-LoginEventXml -EventXml $xml
+        $res.category | Should -Be 'failed_login'
+        $res.authMethod | Should -Be 'Windows Hello'
+        $res.username | Should -Be 'WindowsHelloUser (reported as SYSTEM)'
+        $res.reason | Should -Be 'Invalid Windows Hello PIN / gesture'
+        $res.lockoutCounter | Should -Be 2
+    }
+
+    It 'parses Biometrics 1605 success event' {
+        $xml = @"
+<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'>
+  <System>
+    <EventID>1605</EventID>
+    <TimeCreated SystemTime='2026-12-01T11:28:11.3682565Z'/>
+    <EventRecordID>21226</EventRecordID>
+    <Channel>Microsoft-Windows-Biometrics/Operational</Channel>
+    <Computer>LaptopBD</Computer>
+  </System>
+  <EventData>
+    <Data Name='SID'>S-1-5-21-1234-1001</Data>
+    <Data Name='Username'>LaptopBD\benja</Data>
+  </EventData>
+</Event>
+"@
+        $res = ConvertFrom-LoginEventXml -EventXml $xml
+        $res.category | Should -Be 'login_success'
+        $res.authMethod | Should -Be 'Biometrics'
+        $res.username | Should -Be 'LaptopBD\benja'
+    }
+}
+
+Describe 'Deduplication and failure streaks' {
+    It 'deduplicates same-category events within the dedupe window' {
+        $existing = @(
+            [pscustomobject]@{
+                timestamp     = '2026-12-01T19:05:52.0000000+08:00'
+                channel       = 'Microsoft-Windows-HelloForBusiness/Operational'
+                eventRecordId = 5584
+                category      = 'login_success'
+            }
+        )
+        $cand = [pscustomobject]@{
+            timestamp     = '2026-12-01T19:05:53.2000000+08:00'
+            channel       = 'Security'
+            eventRecordId = 9001
+            category      = 'login_success'
+        }
+        Test-IsDuplicateEvent -Candidate $cand -RecentEntries $existing -WindowSeconds 3 | Should -BeTrue
+    }
+
+    It 'does not deduplicate different categories within the window' {
+        $existing = @(
+            [pscustomobject]@{
+                timestamp     = '2026-12-01T19:05:50.0000000+08:00'
+                channel       = 'Microsoft-Windows-HelloForBusiness/Operational'
+                eventRecordId = 5581
+                category      = 'failed_login'
+            }
+        )
+        $cand = [pscustomobject]@{
+            timestamp     = '2026-12-01T19:05:52.0000000+08:00'
+            channel       = 'Microsoft-Windows-HelloForBusiness/Operational'
+            eventRecordId = 5584
+            category      = 'login_success'
+        }
+        Test-IsDuplicateEvent -Candidate $cand -RecentEntries $existing -WindowSeconds 3 | Should -BeFalse
+    }
+
+    It 'counts recent failures within the streak window' {
+        $now = [DateTimeOffset]::Parse('2026-12-01T19:10:00+08:00')
+        $entries = @(
+            [pscustomobject]@{ timestamp = '2026-12-01T19:01:00+08:00'; category = 'failed_login' },
+            [pscustomobject]@{ timestamp = '2026-12-01T19:07:00+08:00'; category = 'failed_login' },
+            [pscustomobject]@{ timestamp = '2026-12-01T19:09:00+08:00'; category = 'failed_login' },
+            [pscustomobject]@{ timestamp = '2026-12-01T19:09:30+08:00'; category = 'login_success' }
+        )
+        Get-RecentFailureCount -RecentEntries $entries -ReferenceTime $now -WindowMinutes 5 | Should -Be 2
+    }
+}
+
+Describe 'Camera selection and black-frame detection' {
+    It 'skips IR and virtual cameras and respects preference order' {
+        $devices = @('Integrated IR Camera', 'OBS Virtual Camera', 'Integrated Camera', 'Dell Webcam WB726')
+        $selected = Select-PreferredCamera -AvailableDevices $devices -PreferredCameras @('Dell Webcam WB726', 'Integrated Camera')
+        $selected | Should -Be 'Dell Webcam WB726'
+    }
+
+    It 'falls back to first non-ignored camera when no preference matches' {
+        $devices = @('Integrated IR Camera', 'Integrated Camera')
+        $selected = Select-PreferredCamera -AvailableDevices $devices -PreferredCameras @('Logitech Brio')
+        $selected | Should -Be 'Integrated Camera'
+    }
+
+    It 'detects black vs bright synthetic JPEG frames' {
+        Add-Type -AssemblyName System.Drawing
+        $blackPath = Join-Path $TestDrive 'black.jpg'
+        $brightPath = Join-Path $TestDrive 'bright.jpg'
+
+        $b1 = New-Object System.Drawing.Bitmap(32, 32)
+        $g1 = [System.Drawing.Graphics]::FromImage($b1)
+        $g1.Clear([System.Drawing.Color]::Black)
+        $b1.Save($blackPath, [System.Drawing.Imaging.ImageFormat]::Jpeg)
+        $g1.Dispose(); $b1.Dispose()
+
+        $b2 = New-Object System.Drawing.Bitmap(32, 32)
+        $g2 = [System.Drawing.Graphics]::FromImage($b2)
+        $g2.Clear([System.Drawing.Color]::White)
+        $b2.Save($brightPath, [System.Drawing.Imaging.ImageFormat]::Jpeg)
+        $g2.Dispose(); $b2.Dispose()
+
+        Test-IsBlackFrame -ImagePath $blackPath | Should -BeTrue
+        Test-IsBlackFrame -ImagePath $brightPath | Should -BeFalse
+    }
+}
+
+Describe 'DPAPI secret protection and retention pruning' {
+    It 'round-trips secrets via DPAPI LocalMachine' {
+        $secret = '{"telegramBotToken":"123:abc"}'
+        $enc = Protect-WatchSecret -PlainText $secret
+        $enc | Should -Not -Be $secret
+        Unprotect-WatchSecret -ProtectedBase64 $enc | Should -Be $secret
+    }
+
+    It 'prunes photos older than retentionDays' {
+        $photos = Join-Path $TestDrive 'photos'
+        New-Item -ItemType Directory -Path $photos -Force | Out-Null
+        $oldFile = Join-Path $photos 'old.jpg'
+        $newFile = Join-Path $photos 'new.jpg'
+        Set-Content -LiteralPath $oldFile -Value 'old'
+        Set-Content -LiteralPath $newFile -Value 'new'
+        (Get-Item -LiteralPath $oldFile).LastWriteTime = (Get-Date).AddDays(-120)
+
+        Invoke-RetentionPrune -PhotosDir $photos -RetentionDays 90 -MaxPhotoStorageMB 500
+        Test-Path -LiteralPath $oldFile | Should -BeFalse
+        Test-Path -LiteralPath $newFile | Should -BeTrue
+    }
+}
