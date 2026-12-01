@@ -47,9 +47,9 @@ function Get-DirectShowVideoDevice {
     return @($devices | Select-Object -Unique)
 }
 
-function Select-PreferredCamera {
+function Get-OrderedCameraList {
     [CmdletBinding()]
-    [OutputType([string])]
+    [OutputType([string[]])]
     param(
         [Parameter(Mandatory = $false)]
         [string[]]$AvailableDevices = @(),
@@ -60,7 +60,7 @@ function Select-PreferredCamera {
     )
 
     if (-not $AvailableDevices -or $AvailableDevices.Count -eq 0) {
-        return ''
+        return @()
     }
 
     $filtered = @()
@@ -78,19 +78,44 @@ function Select-PreferredCamera {
     }
 
     if ($filtered.Count -eq 0) {
-        return ''
+        return @()
     }
 
+    $ordered = @()
     foreach ($pref in $PreferredCameras) {
         if ([string]::IsNullOrWhiteSpace($pref)) { continue }
         foreach ($dev in $filtered) {
-            if ($dev -eq $pref -or $dev -like "*$pref*") {
-                return $dev
+            if (($dev -eq $pref -or $dev -like "*$pref*") -and $ordered -notcontains $dev) {
+                $ordered += $dev
             }
         }
     }
+    foreach ($dev in $filtered) {
+        if ($ordered -notcontains $dev) {
+            $ordered += $dev
+        }
+    }
 
-    return $filtered[0]
+    return @($ordered)
+}
+
+function Select-PreferredCamera {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory = $false)]
+        [string[]]$AvailableDevices = @(),
+        [Parameter(Mandatory = $false)]
+        [string[]]$PreferredCameras = @(),
+        [Parameter(Mandatory = $false)]
+        [string[]]$IgnorePatterns = @('*IR*', '*Virtual*', '*OBS*')
+    )
+
+    $ordered = @(Get-OrderedCameraList -AvailableDevices $AvailableDevices -PreferredCameras $PreferredCameras -IgnorePatterns $IgnorePatterns)
+    if ($ordered.Count -eq 0) {
+        return ''
+    }
+    return $ordered[0]
 }
 
 function Test-IsBlackFrame {
@@ -165,9 +190,9 @@ function Invoke-WebcamCapture {
         }
     }
 
-    $devices = Get-DirectShowVideoDevice -FfmpegPath $FfmpegPath
-    $camera = Select-PreferredCamera -AvailableDevices $devices -PreferredCameras $PreferredCameras -IgnorePatterns $IgnorePatterns
-    if ([string]::IsNullOrWhiteSpace($camera)) {
+    $devices = @(Get-DirectShowVideoDevice -FfmpegPath $FfmpegPath)
+    $cameras = @(Get-OrderedCameraList -AvailableDevices $devices -PreferredCameras $PreferredCameras -IgnorePatterns $IgnorePatterns)
+    if ($cameras.Count -eq 0) {
         return [pscustomobject]@{
             status     = 'no_camera'
             photoPath  = ''
@@ -182,44 +207,56 @@ function Invoke-WebcamCapture {
         New-Item -ItemType Directory -Path $outDir -Force | Out-Null
     }
 
-    $psi = New-Object System.Diagnostics.ProcessStartInfo
-    $psi.FileName = $FfmpegPath
-    $psi.Arguments = "-hide_banner -loglevel error -f dshow -i video=`"$camera`" -frames:v 1 -q:v 3 -y `"$OutputPath`""
-    $psi.RedirectStandardError = $true
-    $psi.RedirectStandardOutput = $true
-    $psi.UseShellExecute = $false
-    $psi.CreateNoWindow = $true
+    $lastResult = $null
+    foreach ($camera in $cameras) {
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = $FfmpegPath
+        $psi.Arguments = "-hide_banner -loglevel error -f dshow -i video=`"$camera`" -vf `"select=gte(n\,5)`" -frames:v 1 -q:v 3 -y `"$OutputPath`""
+        $psi.RedirectStandardError = $true
+        $psi.RedirectStandardOutput = $true
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $true
 
-    $proc = [System.Diagnostics.Process]::Start($psi)
-    $stderr = $proc.StandardError.ReadToEnd()
-    $exited = $proc.WaitForExit($TimeoutSeconds * 1000)
-    if (-not $exited) {
-        try { $proc.Kill() } catch { Write-Verbose $_.Exception.Message }
-        return [pscustomobject]@{
-            status     = 'capture_timeout'
-            photoPath  = ''
+        $proc = [System.Diagnostics.Process]::Start($psi)
+        $stderr = $proc.StandardError.ReadToEnd()
+        $exited = $proc.WaitForExit($TimeoutSeconds * 1000)
+        if (-not $exited) {
+            try { $proc.Kill() } catch { Write-Verbose $_.Exception.Message }
+            $lastResult = [pscustomobject]@{
+                status     = 'capture_timeout'
+                photoPath  = ''
+                cameraName = $camera
+                durationMs = $sw.ElapsedMilliseconds
+                error      = "ffmpeg timed out after ${TimeoutSeconds}s"
+            }
+            continue
+        }
+
+        if ($proc.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $OutputPath)) {
+            $lastResult = [pscustomobject]@{
+                status     = 'capture_failed'
+                photoPath  = ''
+                cameraName = $camera
+                durationMs = $sw.ElapsedMilliseconds
+                error      = $stderr.Trim()
+            }
+            continue
+        }
+
+        $isBlack = Test-IsBlackFrame -ImagePath $OutputPath -Threshold $BlackFrameThreshold
+        $lastResult = [pscustomobject]@{
+            status     = if ($isBlack) { 'black_frame' } else { 'captured' }
+            photoPath  = $OutputPath
             cameraName = $camera
             durationMs = $sw.ElapsedMilliseconds
-            error      = "ffmpeg timed out after ${TimeoutSeconds}s"
+            error      = ''
+        }
+
+        # Stop as soon as we get a real non-black frame; otherwise fall through to the next camera (e.g. docked external webcam)
+        if (-not $isBlack) {
+            return $lastResult
         }
     }
 
-    if ($proc.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $OutputPath)) {
-        return [pscustomobject]@{
-            status     = 'capture_failed'
-            photoPath  = ''
-            cameraName = $camera
-            durationMs = $sw.ElapsedMilliseconds
-            error      = $stderr.Trim()
-        }
-    }
-
-    $isBlack = Test-IsBlackFrame -ImagePath $OutputPath -Threshold $BlackFrameThreshold
-    return [pscustomobject]@{
-        status     = if ($isBlack) { 'black_frame' } else { 'captured' }
-        photoPath  = $OutputPath
-        cameraName = $camera
-        durationMs = $sw.ElapsedMilliseconds
-        error      = ''
-    }
+    return $lastResult
 }

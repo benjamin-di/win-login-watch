@@ -144,6 +144,12 @@ Describe 'Camera selection and black-frame detection' {
         $selected | Should -Be 'Dell Webcam WB726'
     }
 
+    It 'returns ordered camera list with preferences first and fallbacks after' {
+        $devices = @('Integrated IR Camera', 'Integrated Camera', 'Dell Webcam WB726')
+        $ordered = Get-OrderedCameraList -AvailableDevices $devices -PreferredCameras @('Dell Webcam WB726')
+        $ordered | Should -Be @('Dell Webcam WB726', 'Integrated Camera')
+    }
+
     It 'falls back to first non-ignored camera when no preference matches' {
         $devices = @('Integrated IR Camera', 'Integrated Camera')
         $selected = Select-PreferredCamera -AvailableDevices $devices -PreferredCameras @('Logitech Brio')
