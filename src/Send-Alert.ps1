@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 Set-StrictMode -Version Latest
 
 function Format-AlertMessage {
@@ -127,6 +127,187 @@ function Send-WebhookAlert {
     }
 }
 
+function ConvertTo-HtmlEncoded {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory = $false)]
+        [string]$Text = ''
+    )
+
+    if ([string]::IsNullOrEmpty($Text)) { return '' }
+    return [System.Net.WebUtility]::HtmlEncode($Text)
+}
+
+function Format-AlertEmailSubject {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory = $true)]
+        [pscustomobject]$Entry
+    )
+
+    if ($Entry.category -eq 'failed_login') {
+        $reasonPart = if ($Entry.reason) { " ($($Entry.reason))" } else { '' }
+        $streakPart = if ($Entry.failureStreak -and $Entry.failureStreak -gt 1) { " — Attempt #$($Entry.failureStreak)" } else { '' }
+        return "[SECURITY ALERT] Failed login on $($Entry.computer)$reasonPart$streakPart"
+    }
+    if ($Entry.category -eq 'login_success') {
+        return "[Login] $($Entry.computer) unlocked via $($Entry.authMethod)"
+    }
+    return "[win-login-watch] $($Entry.category) on $($Entry.computer)"
+}
+
+function Format-AlertEmailHtml {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory = $true)]
+        [pscustomobject]$Entry
+    )
+
+    $isFail = ($Entry.category -eq 'failed_login')
+    $bannerBg = if ($isFail) { '#b91c1c' } else { '#047857' }
+    $badgeBg = if ($isFail) { '#fef2f2' } else { '#ecfdf5' }
+    $badgeFg = if ($isFail) { '#991b1b' } else { '#065f46' }
+    $title = if ($isFail) { 'Failed Login Attempt Detected' } else { 'Device Sign-In / Unlock' }
+
+    $computer = ConvertTo-HtmlEncoded $Entry.computer
+    $timestamp = ConvertTo-HtmlEncoded ([string]$Entry.timestamp)
+    $user = ConvertTo-HtmlEncoded $Entry.username
+    $method = ConvertTo-HtmlEncoded "$($Entry.authMethod) (Event $($Entry.eventId))"
+    $channel = ConvertTo-HtmlEncoded $Entry.channel
+    $reason = ConvertTo-HtmlEncoded $Entry.reason
+    $statusCodes = if ($Entry.status -or $Entry.subStatus) {
+        ConvertTo-HtmlEncoded ("$($Entry.status) / $($Entry.subStatus)".Trim(' /'))
+    } else { '' }
+    $wifi = ConvertTo-HtmlEncoded $Entry.wifiSsid
+    $srcIp = ConvertTo-HtmlEncoded $Entry.sourceIp
+    $camStatus = ConvertTo-HtmlEncoded $Entry.cameraStatus
+    $camName = ConvertTo-HtmlEncoded $Entry.cameraName
+    $photoLeaf = if ($Entry.photoPath) { ConvertTo-HtmlEncoded (Split-Path -Leaf $Entry.photoPath) } else { '' }
+
+    $rows = @()
+    $rows += "<tr><td style='padding:8px 12px;color:#6b7280;font-weight:600;width:160px;border-bottom:1px solid #e5e7eb;'>Device</td><td style='padding:8px 12px;color:#111827;border-bottom:1px solid #e5e7eb;'>$computer</td></tr>"
+    $rows += "<tr><td style='padding:8px 12px;color:#6b7280;font-weight:600;border-bottom:1px solid #e5e7eb;'>Time</td><td style='padding:8px 12px;color:#111827;border-bottom:1px solid #e5e7eb;'>$timestamp</td></tr>"
+    $rows += "<tr><td style='padding:8px 12px;color:#6b7280;font-weight:600;border-bottom:1px solid #e5e7eb;'>User</td><td style='padding:8px 12px;color:#111827;border-bottom:1px solid #e5e7eb;'>$user</td></tr>"
+    $rows += "<tr><td style='padding:8px 12px;color:#6b7280;font-weight:600;border-bottom:1px solid #e5e7eb;'>Auth Method</td><td style='padding:8px 12px;color:#111827;border-bottom:1px solid #e5e7eb;'>$method</td></tr>"
+    if ($reason) {
+        $reasonVal = if ($statusCodes) { "$reason <span style='color:#6b7280;font-size:12px;'>($statusCodes)</span>" } else { $reason }
+        $rows += "<tr><td style='padding:8px 12px;color:#6b7280;font-weight:600;border-bottom:1px solid #e5e7eb;'>Reason</td><td style='padding:8px 12px;color:#111827;border-bottom:1px solid #e5e7eb;'>$reasonVal</td></tr>"
+    }
+    if ($Entry.failureStreak -and $Entry.failureStreak -gt 0) {
+        $rows += "<tr><td style='padding:8px 12px;color:#6b7280;font-weight:600;border-bottom:1px solid #e5e7eb;'>Failure Streak</td><td style='padding:8px 12px;color:#991b1b;font-weight:600;border-bottom:1px solid #e5e7eb;'>$($Entry.failureStreak) in last 5 min</td></tr>"
+    }
+    if ($null -ne $Entry.lockoutCounter -and $Entry.lockoutCounter -gt 0) {
+        $rows += "<tr><td style='padding:8px 12px;color:#6b7280;font-weight:600;border-bottom:1px solid #e5e7eb;'>Lockout Counter</td><td style='padding:8px 12px;color:#111827;border-bottom:1px solid #e5e7eb;'>$($Entry.lockoutCounter)</td></tr>"
+    }
+    if ($wifi) {
+        $rows += "<tr><td style='padding:8px 12px;color:#6b7280;font-weight:600;border-bottom:1px solid #e5e7eb;'>Wi-Fi Network</td><td style='padding:8px 12px;color:#111827;border-bottom:1px solid #e5e7eb;'>$wifi</td></tr>"
+    }
+    if ($srcIp) {
+        $rows += "<tr><td style='padding:8px 12px;color:#6b7280;font-weight:600;border-bottom:1px solid #e5e7eb;'>Source IP</td><td style='padding:8px 12px;color:#111827;border-bottom:1px solid #e5e7eb;'>$srcIp</td></tr>"
+    }
+    if ($camStatus) {
+        $camText = if ($camName) { "$camStatus ($camName)" } else { $camStatus }
+        if ($photoLeaf) { $camText += " — attached as <code>$photoLeaf</code>" }
+        $rows += "<tr><td style='padding:8px 12px;color:#6b7280;font-weight:600;border-bottom:1px solid #e5e7eb;'>Camera</td><td style='padding:8px 12px;color:#111827;border-bottom:1px solid #e5e7eb;'>$camText</td></tr>"
+    }
+
+    $tableRows = $rows -join "`n"
+    $badgeText = if ($isFail) { 'ACTION: Verify this was you' } else { 'AUDIT: Recorded sign-in' }
+
+    return @"
+<!DOCTYPE html>
+<html>
+<body style="margin:0;padding:16px;background-color:#f3f4f6;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
+  <table role="presentation" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;margin:0 auto;background:#ffffff;border-radius:8px;overflow:hidden;border:1px solid #e5e7eb;">
+    <tr>
+      <td style="background:$bannerBg;color:#ffffff;padding:18px 20px;">
+        <div style="font-size:12px;letter-spacing:0.06em;text-transform:uppercase;opacity:0.9;">win-login-watch</div>
+        <div style="font-size:20px;font-weight:700;margin-top:4px;">$title</div>
+      </td>
+    </tr>
+    <tr>
+      <td style="padding:14px 20px 6px 20px;">
+        <span style="display:inline-block;background:$badgeBg;color:$badgeFg;font-size:12px;font-weight:600;padding:4px 10px;border-radius:999px;">$badgeText</span>
+      </td>
+    </tr>
+    <tr>
+      <td style="padding:10px 20px 18px 20px;">
+        <table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;border-collapse:collapse;font-size:14px;">
+          $tableRows
+        </table>
+      </td>
+    </tr>
+    <tr>
+      <td style="background:#f9fafb;padding:12px 20px;color:#6b7280;font-size:12px;border-top:1px solid #e5e7eb;">
+        Event Record #$($Entry.eventRecordId) &middot; Channel: $channel
+      </td>
+    </tr>
+  </table>
+</body>
+</html>
+"@
+}
+
+function Send-McpEmailAlert {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Url,
+        [Parameter(Mandatory = $true)]
+        [string]$BearerToken,
+        [Parameter(Mandatory = $true)]
+        [string[]]$To,
+        [Parameter(Mandatory = $true)]
+        [pscustomobject]$Entry,
+        [string]$ToolName = 'send_with_attachments',
+        [hashtable]$ExtraHeaders = @{},
+        [string]$PhotoPath = ''
+    )
+
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+
+    $headers = @{
+        'Authorization' = "Bearer $BearerToken"
+        'Accept'        = 'application/json, text/event-stream'
+    }
+    foreach ($k in $ExtraHeaders.Keys) {
+        $headers[$k] = [string]$ExtraHeaders[$k]
+    }
+
+    $argsObj = @{
+        to         = @($To)
+        subject    = (Format-AlertEmailSubject -Entry $Entry)
+        body       = (Format-AlertEmailHtml -Entry $Entry)
+        is_html    = $true
+        importance = if ($Entry.category -eq 'failed_login') { 'high' } else { 'normal' }
+    }
+
+    if ($PhotoPath -and (Test-Path -LiteralPath $PhotoPath)) {
+        $argsObj['attachments'] = @(
+            @{
+                name           = [System.IO.Path]::GetFileName($PhotoPath)
+                content_base64 = [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($PhotoPath))
+                content_type   = 'image/jpeg'
+            }
+        )
+    }
+
+    $rpc = @{
+        jsonrpc = '2.0'
+        id      = 1
+        method  = 'tools/call'
+        params  = @{
+            name      = $ToolName
+            arguments = $argsObj
+        }
+    } | ConvertTo-Json -Compress -Depth 8
+
+    Invoke-RestMethod -Uri $Url -Method Post -Headers $headers -ContentType 'application/json; charset=utf-8' -Body ([System.Text.Encoding]::UTF8.GetBytes($rpc)) -TimeoutSec 20 | Out-Null
+}
+
 function Send-WatchAlert {
     [CmdletBinding()]
     param(
@@ -168,6 +349,26 @@ function Send-WatchAlert {
             Send-WebhookAlert -Url $Config.alerts.webhook.url -Entry $Entry -TextMessage $msg -Format $fmt -BearerToken $bearer -PhotoPath $attachPhoto -IncludePhotoBase64:$incPhoto
         } catch {
             Write-Warning "Webhook alert failed: $($_.Exception.Message)"
+        }
+    }
+
+    if ($Config.alerts.PSObject.Properties['mcpEmail'] -and $Config.alerts.mcpEmail.enabled -and $Config.alerts.mcpEmail.url) {
+        $mcpToken = if ($Secrets.PSObject.Properties['mcpEmailToken']) { $Secrets.mcpEmailToken } else { '' }
+        $toList = @($Config.alerts.mcpEmail.to)
+        if ($mcpToken -and $toList.Count -gt 0) {
+            $toolName = if ($Config.alerts.mcpEmail.toolName) { $Config.alerts.mcpEmail.toolName } else { 'send_with_attachments' }
+            $extraHeaders = @{}
+            if ($Config.alerts.mcpEmail.PSObject.Properties['headers'] -and $Config.alerts.mcpEmail.headers) {
+                foreach ($p in $Config.alerts.mcpEmail.headers.PSObject.Properties) {
+                    $extraHeaders[$p.Name] = [string]$p.Value
+                }
+            }
+            $emailPhoto = if ($Config.alerts.mcpEmail.attachPhoto) { $attachPhoto } else { '' }
+            try {
+                Send-McpEmailAlert -Url $Config.alerts.mcpEmail.url -BearerToken $mcpToken -To $toList -Entry $Entry -ToolName $toolName -ExtraHeaders $extraHeaders -PhotoPath $emailPhoto
+            } catch {
+                Write-Warning "MCP email alert failed: $($_.Exception.Message)"
+            }
         }
     }
 }

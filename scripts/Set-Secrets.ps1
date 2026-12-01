@@ -8,7 +8,13 @@ param(
     [string]$WebhookUrl = '',
     [string]$WebhookBearerToken = '',
     [ValidateSet('json', 'text')]
-    [string]$WebhookFormat = 'json'
+    [string]$WebhookFormat = 'json',
+    [string]$McpEmailUrl = '',
+    [string]$McpEmailToken = '',
+    [string[]]$McpEmailTo = @(),
+    [string]$McpEmailToolName = 'send_with_attachments',
+    [string]$McpEmailHeaderName = '',
+    [string]$McpEmailHeaderValue = ''
 )
 
 Set-StrictMode -Version Latest
@@ -46,6 +52,37 @@ if ($WebhookUrl) {
 }
 if ($WebhookBearerToken) {
     $secretMap['webhookBearerToken'] = $WebhookBearerToken
+}
+if ($McpEmailUrl -or $McpEmailToken -or $McpEmailTo.Count -gt 0) {
+    if (-not $cfg.alerts.PSObject.Properties['mcpEmail']) {
+        $cfg.alerts | Add-Member -NotePropertyName 'mcpEmail' -NotePropertyValue ([pscustomobject]@{
+            enabled     = $false
+            url         = ''
+            toolName    = 'send_with_attachments'
+            to          = @()
+            headers     = [pscustomobject]@{}
+            attachPhoto = $true
+        })
+    }
+    if ($McpEmailUrl) {
+        $cfg.alerts.mcpEmail.url = $McpEmailUrl
+        $cfg.alerts.mcpEmail.enabled = $true
+    }
+    if ($McpEmailToken) {
+        $secretMap['mcpEmailToken'] = $McpEmailToken
+    }
+    if ($McpEmailTo.Count -gt 0) {
+        $cfg.alerts.mcpEmail.to = @($McpEmailTo)
+    }
+    if ($McpEmailToolName) {
+        $cfg.alerts.mcpEmail.toolName = $McpEmailToolName
+    }
+    if ($McpEmailHeaderName -and $McpEmailHeaderValue) {
+        if (-not $cfg.alerts.mcpEmail.headers) {
+            $cfg.alerts.mcpEmail.headers = [pscustomobject]@{}
+        }
+        $cfg.alerts.mcpEmail.headers | Add-Member -NotePropertyName $McpEmailHeaderName -NotePropertyValue $McpEmailHeaderValue -Force
+    }
 }
 
 $plainJson = ($secretMap | ConvertTo-Json -Compress)

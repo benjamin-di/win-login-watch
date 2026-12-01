@@ -36,6 +36,14 @@
       "url": "",
       "format": "json",
       "includePhotoBase64": false
+    },
+    "mcpEmail": {
+      "enabled": false,
+      "url": "",
+      "toolName": "send_with_attachments",
+      "to": [],
+      "headers": {},
+      "attachPhoto": true
     }
   }
 }

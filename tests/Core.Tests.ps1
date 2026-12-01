@@ -200,3 +200,39 @@ Describe 'DPAPI secret protection and retention pruning' {
         Test-Path -LiteralPath $newFile | Should -BeTrue
     }
 }
+
+Describe 'Email alert formatting' {
+    It 'formats failed login subject and HTML with escaped fields and failure streak' {
+        $entry = [pscustomobject]@{
+            timestamp      = '2026-12-01T22:49:40+08:00'
+            computer       = 'LaptopBD'
+            channel        = 'Microsoft-Windows-HelloForBusiness/Operational'
+            eventId        = 7001
+            eventRecordId  = 5592
+            category       = 'failed_login'
+            authMethod     = 'Windows Hello'
+            username       = 'LaptopBD\<test>'
+            reason         = 'Invalid Windows Hello PIN / gesture'
+            status         = '0xc000006d'
+            subStatus      = '0xc0000380'
+            sourceIp       = ''
+            lockoutCounter = 1
+            failureStreak  = 2
+            wifiSsid       = 'BD Wifi 5G'
+            cameraStatus   = 'captured'
+            cameraName     = 'Dell Webcam WB726'
+            photoPath      = 'C:\ProgramData\win-login-watch\photos\2026-12\snap.jpg'
+        }
+
+        $subj = Format-AlertEmailSubject -Entry $entry
+        $subj | Should -Match '\[SECURITY ALERT\]'
+        $subj | Should -Match 'Attempt #2'
+
+        $html = Format-AlertEmailHtml -Entry $entry
+        $html | Should -Match '#b91c1c'
+        $html | Should -Match '&lt;test&gt;'
+        $html | Should -Match 'BD Wifi 5G'
+        $html | Should -Match 'snap\.jpg'
+        $html | Should -Match '2 in last 5 min'
+    }
+}

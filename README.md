@@ -62,6 +62,15 @@ Inspect your recent Windows Hello sign-ins and failed PIN attempts right now wit
 
 # Generic webhook / ntfy / custom email relay
 .\scripts\Set-Secrets.ps1 -WebhookUrl "https://ntfy.sh/my-secret-topic" -WebhookFormat text
+
+# Stateless HTTP MCP email (e.g. outlook-mcp / outlook-fleet with HTML + inline JPEG attachment)
+.\scripts\Set-Secrets.ps1 `
+  -McpEmailUrl "https://your-outlook-mcp.example.com/mcp" `
+  -McpEmailToken "your-bearer-token" `
+  -McpEmailTo "you@example.com" `
+  -McpEmailToolName "send_with_attachments" `
+  -McpEmailHeaderName "X-Fleet-Person" `
+  -McpEmailHeaderValue "ben"
 ```
 
 To include the JPEG photo as `photoBase64` in JSON webhooks (e.g., for a custom email backend), set `"includePhotoBase64": true` under `alerts.webhook` in `C:\ProgramData\win-login-watch\config.json`.
