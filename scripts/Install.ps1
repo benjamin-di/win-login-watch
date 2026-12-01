@@ -62,8 +62,11 @@ if (-not $SkipUserCaptureTask) {
 Write-Host '[3/6] Resolving ffmpeg...' -ForegroundColor Cyan
 if ($InstallFfmpeg -and -not $FfmpegPath) {
     if (Get-Command winget -ErrorAction SilentlyContinue) {
-        Write-Host 'Installing Gyan.FFmpeg via winget...'
-        & winget install --id Gyan.FFmpeg -e --accept-source-agreements --accept-package-agreements --silent | Out-Null
+        Write-Host 'Installing Gyan.FFmpeg.Essentials via winget (visible output)...'
+        & winget install --id Gyan.FFmpeg.Essentials -e --accept-source-agreements --accept-package-agreements --disable-interactivity
+        if ($LASTEXITCODE -ne 0) {
+            Write-Warning "winget exited with code $LASTEXITCODE; continuing without automatic ffmpeg install."
+        }
     } else {
         Write-Warning 'winget not found; skipping automatic ffmpeg install.'
     }
