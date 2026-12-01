@@ -262,7 +262,7 @@ function Send-McpEmailAlert {
         [string[]]$To,
         [Parameter(Mandatory = $true)]
         [pscustomobject]$Entry,
-        [string]$ToolName = 'send_with_attachments',
+        [string]$ToolName = 'outlook_send_with_attachments',
         [hashtable]$ExtraHeaders = @{},
         [string]$PhotoPath = ''
     )
@@ -305,7 +305,14 @@ function Send-McpEmailAlert {
         }
     } | ConvertTo-Json -Compress -Depth 8
 
-    Invoke-RestMethod -Uri $Url -Method Post -Headers $headers -ContentType 'application/json; charset=utf-8' -Body ([System.Text.Encoding]::UTF8.GetBytes($rpc)) -TimeoutSec 20 | Out-Null
+    $resp = Invoke-RestMethod -Uri $Url -Method Post -Headers $headers -ContentType 'application/json; charset=utf-8' -Body ([System.Text.Encoding]::UTF8.GetBytes($rpc)) -TimeoutSec 20
+    if ($resp -and $resp.PSObject.Properties['error'] -and $resp.error) {
+        throw "MCP JSON-RPC error: $($resp.error | ConvertTo-Json -Compress)"
+    }
+    if ($resp -and $resp.PSObject.Properties['result'] -and $resp.result -and $resp.result.PSObject.Properties['isError'] -and $resp.result.isError) {
+        throw "MCP tool error: $($resp.result | ConvertTo-Json -Compress)"
+    }
+    return $resp
 }
 
 function Send-WatchAlert {
@@ -352,11 +359,15 @@ function Send-WatchAlert {
         }
     }
 
+    $alertLog = if ($Config.PSObject.Properties['dataDir'] -and $Config.dataDir) {
+        Join-Path $Config.dataDir 'alerts.log'
+    } else { '' }
+
     if ($Config.alerts.PSObject.Properties['mcpEmail'] -and $Config.alerts.mcpEmail.enabled -and $Config.alerts.mcpEmail.url) {
         $mcpToken = if ($Secrets.PSObject.Properties['mcpEmailToken']) { $Secrets.mcpEmailToken } else { '' }
         $toList = @($Config.alerts.mcpEmail.to)
         if ($mcpToken -and $toList.Count -gt 0) {
-            $toolName = if ($Config.alerts.mcpEmail.toolName) { $Config.alerts.mcpEmail.toolName } else { 'send_with_attachments' }
+            $toolName = if ($Config.alerts.mcpEmail.toolName) { $Config.alerts.mcpEmail.toolName } else { 'outlook_send_with_attachments' }
             $extraHeaders = @{}
             if ($Config.alerts.mcpEmail.PSObject.Properties['headers'] -and $Config.alerts.mcpEmail.headers) {
                 foreach ($p in $Config.alerts.mcpEmail.headers.PSObject.Properties) {
@@ -365,9 +376,16 @@ function Send-WatchAlert {
             }
             $emailPhoto = if ($Config.alerts.mcpEmail.attachPhoto) { $attachPhoto } else { '' }
             try {
-                Send-McpEmailAlert -Url $Config.alerts.mcpEmail.url -BearerToken $mcpToken -To $toList -Entry $Entry -ToolName $toolName -ExtraHeaders $extraHeaders -PhotoPath $emailPhoto
+                Send-McpEmailAlert -Url $Config.alerts.mcpEmail.url -BearerToken $mcpToken -To $toList -Entry $Entry -ToolName $toolName -ExtraHeaders $extraHeaders -PhotoPath $emailPhoto | Out-Null
+                if ($alertLog) {
+                    Add-Content -LiteralPath $alertLog -Value "$([DateTimeOffset]::Now.ToString('o')) [OK] mcpEmail sent to $($toList -join ',') (photo=$([bool]$emailPhoto))" -Encoding UTF8 -ErrorAction SilentlyContinue
+                }
             } catch {
-                Write-Warning "MCP email alert failed: $($_.Exception.Message)"
+                $errMsg = "MCP email alert failed: $($_.Exception.Message)"
+                Write-Warning $errMsg
+                if ($alertLog) {
+                    Add-Content -LiteralPath $alertLog -Value "$([DateTimeOffset]::Now.ToString('o')) [ERR] $errMsg" -Encoding UTF8 -ErrorAction SilentlyContinue
+                }
             }
         }
     }

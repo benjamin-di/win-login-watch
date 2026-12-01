@@ -40,7 +40,7 @@
     "mcpEmail": {
       "enabled": false,
       "url": "",
-      "toolName": "send_with_attachments",
+      "toolName": "outlook_send_with_attachments",
       "to": [],
       "headers": {},
       "attachPhoto": true

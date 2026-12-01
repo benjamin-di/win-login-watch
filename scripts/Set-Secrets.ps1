@@ -12,7 +12,7 @@ param(
     [string]$McpEmailUrl = '',
     [string]$McpEmailToken = '',
     [string[]]$McpEmailTo = @(),
-    [string]$McpEmailToolName = 'send_with_attachments',
+    [string]$McpEmailToolName = 'outlook_send_with_attachments',
     [string]$McpEmailHeaderName = '',
     [string]$McpEmailHeaderValue = ''
 )
@@ -65,10 +65,16 @@ if ($McpEmailUrl -or $McpEmailToken -or $McpEmailTo.Count -gt 0) {
         })
     }
     if ($McpEmailUrl) {
+        if ($McpEmailUrl -match '[<>]') {
+            throw "McpEmailUrl contains placeholder characters ('$McpEmailUrl'). Pass your actual HTTPS /mcp endpoint URL."
+        }
         $cfg.alerts.mcpEmail.url = $McpEmailUrl
         $cfg.alerts.mcpEmail.enabled = $true
     }
     if ($McpEmailToken) {
+        if ($McpEmailToken -match '^<.*>$') {
+            throw 'McpEmailToken looks like a placeholder. Pass your actual bearer token.'
+        }
         $secretMap['mcpEmailToken'] = $McpEmailToken
     }
     if ($McpEmailTo.Count -gt 0) {
