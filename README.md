@@ -57,6 +57,14 @@ Inspect your recent Windows Hello sign-ins and failed PIN attempts right now wit
 ### Enable Off-Box Alerts (Optional)
 
 ```powershell
+# SMTP email (STARTTLS 587 — embeds webcam photo inline inside the HTML card + JPEG attachment)
+.\scripts\Set-Secrets.ps1 `
+  -SmtpHost "smtp.gmail.com" `
+  -SmtpPort 587 `
+  -SmtpUsername "alerts@gmail.com" `
+  -SmtpSecret "your-app-password" `
+  -SmtpTo "you@example.com"
+
 # Telegram bot (sends photo + caption)
 .\scripts\Set-Secrets.ps1 -TelegramBotToken "123456:ABC..." -TelegramChatId "987654321"
 

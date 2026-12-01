@@ -14,7 +14,14 @@ param(
     [string[]]$McpEmailTo = @(),
     [string]$McpEmailToolName = 'outlook_send_with_attachments',
     [string]$McpEmailHeaderName = '',
-    [string]$McpEmailHeaderValue = ''
+    [string]$McpEmailHeaderValue = '',
+    [switch]$DisableMcpEmail,
+    [string]$SmtpHost = '',
+    [int]$SmtpPort = 587,
+    [string]$SmtpUsername = '',
+    [string]$SmtpSecret = '',
+    [string]$SmtpFrom = '',
+    [string[]]$SmtpTo = @()
 )
 
 Set-StrictMode -Version Latest
@@ -89,6 +96,39 @@ if ($McpEmailUrl -or $McpEmailToken -or $McpEmailTo.Count -gt 0) {
         }
         $cfg.alerts.mcpEmail.headers | Add-Member -NotePropertyName $McpEmailHeaderName -NotePropertyValue $McpEmailHeaderValue -Force
     }
+}
+if ($DisableMcpEmail -and $cfg.alerts.PSObject.Properties['mcpEmail']) {
+    $cfg.alerts.mcpEmail.enabled = $false
+}
+if ($SmtpHost -or $SmtpUsername -or $SmtpSecret -or $SmtpTo.Count -gt 0) {
+    if (-not $cfg.alerts.PSObject.Properties['smtp']) {
+        $cfg.alerts | Add-Member -NotePropertyName 'smtp' -NotePropertyValue ([pscustomobject]@{
+            enabled     = $false
+            host        = 'smtp.gmail.com'
+            port        = 587
+            useStartTls = $true
+            username    = ''
+            from        = ''
+            to          = @()
+            attachPhoto = $true
+        })
+    }
+    if ($SmtpHost) { $cfg.alerts.smtp.host = $SmtpHost }
+    if ($SmtpPort) { $cfg.alerts.smtp.port = $SmtpPort }
+    if ($SmtpUsername) { $cfg.alerts.smtp.username = $SmtpUsername }
+    if ($SmtpFrom) {
+        $cfg.alerts.smtp.from = $SmtpFrom
+    } elseif ($SmtpUsername -and -not $cfg.alerts.smtp.from) {
+        $cfg.alerts.smtp.from = $SmtpUsername
+    }
+    if ($SmtpTo.Count -gt 0) { $cfg.alerts.smtp.to = @($SmtpTo) }
+    if ($SmtpSecret) {
+        if ($SmtpSecret -match '^<.*>$') {
+            throw 'SmtpSecret looks like a placeholder. Pass your actual SMTP password / app password.'
+        }
+        $secretMap['smtpPassword'] = $SmtpSecret
+    }
+    $cfg.alerts.smtp.enabled = $true
 }
 
 $plainJson = ($secretMap | ConvertTo-Json -Compress)

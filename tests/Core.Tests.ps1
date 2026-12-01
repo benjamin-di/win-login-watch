@@ -228,11 +228,12 @@ Describe 'Email alert formatting' {
         $subj | Should -Match '\[SECURITY ALERT\]'
         $subj | Should -Match 'Attempt #2'
 
-        $html = Format-AlertEmailHtml -Entry $entry
+        $html = Format-AlertEmailHtml -Entry $entry -InlinePhotoCid 'webcam-photo'
         $html | Should -Match '#b91c1c'
         $html | Should -Match '&lt;test&gt;'
         $html | Should -Match 'BD Wifi 5G'
         $html | Should -Match 'snap\.jpg'
         $html | Should -Match '2 in last 5 min'
+        $html | Should -Match 'src="cid:webcam-photo"'
     }
 }

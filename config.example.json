@@ -44,6 +44,16 @@
       "to": [],
       "headers": {},
       "attachPhoto": true
+    },
+    "smtp": {
+      "enabled": false,
+      "host": "smtp.gmail.com",
+      "port": 587,
+      "useStartTls": true,
+      "username": "",
+      "from": "",
+      "to": [],
+      "attachPhoto": true
     }
   }
 }

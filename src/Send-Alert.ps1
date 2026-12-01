@@ -163,7 +163,8 @@ function Format-AlertEmailHtml {
     [OutputType([string])]
     param(
         [Parameter(Mandatory = $true)]
-        [pscustomobject]$Entry
+        [pscustomobject]$Entry,
+        [string]$InlinePhotoCid = ''
     )
 
     $isFail = ($Entry.category -eq 'failed_login')
@@ -216,6 +217,15 @@ function Format-AlertEmailHtml {
 
     $tableRows = $rows -join "`n"
     $badgeText = if ($isFail) { 'ACTION: Verify this was you' } else { 'AUDIT: Recorded sign-in' }
+    $photoBlock = if ($InlinePhotoCid) {
+        @"
+    <tr>
+      <td style="padding:10px 20px 6px 20px;">
+        <img src="cid:$InlinePhotoCid" alt="Webcam capture" style="display:block;width:100%;max-width:560px;height:auto;border-radius:6px;border:1px solid #e5e7eb;" />
+      </td>
+    </tr>
+"@
+    } else { '' }
 
     return @"
 <!DOCTYPE html>
@@ -233,6 +243,7 @@ function Format-AlertEmailHtml {
         <span style="display:inline-block;background:$badgeBg;color:$badgeFg;font-size:12px;font-weight:600;padding:4px 10px;border-radius:999px;">$badgeText</span>
       </td>
     </tr>
+$photoBlock
     <tr>
       <td style="padding:10px 20px 18px 20px;">
         <table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;border-collapse:collapse;font-size:14px;">
@@ -249,6 +260,80 @@ function Format-AlertEmailHtml {
 </body>
 </html>
 "@
+}
+
+function Send-SmtpEmailAlert {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$SmtpHost,
+        [int]$Port = 587,
+        [bool]$UseStartTls = $true,
+        [Parameter(Mandatory = $true)]
+        [System.Net.NetworkCredential]$NetworkCredential,
+        [Parameter(Mandatory = $true)]
+        [string]$From,
+        [Parameter(Mandatory = $true)]
+        [string[]]$To,
+        [Parameter(Mandatory = $true)]
+        [pscustomobject]$Entry,
+        [string]$PhotoPath = ''
+    )
+
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+
+    $hasPhoto = ($PhotoPath -and (Test-Path -LiteralPath $PhotoPath))
+    $cid = if ($hasPhoto) { 'webcam-photo' } else { '' }
+    $plainText = Format-AlertMessage -Entry $Entry
+    $htmlBody = Format-AlertEmailHtml -Entry $Entry -InlinePhotoCid $cid
+
+    $mail = New-Object System.Net.Mail.MailMessage
+    $smtp = $null
+    try {
+        $mail.From = New-Object System.Net.Mail.MailAddress($From, 'win-login-watch')
+        foreach ($recipient in $To) {
+            if (-not [string]::IsNullOrWhiteSpace($recipient)) {
+                $mail.To.Add($recipient.Trim())
+            }
+        }
+        $mail.Subject = Format-AlertEmailSubject -Entry $Entry
+        $mail.SubjectEncoding = [System.Text.Encoding]::UTF8
+        $mail.Priority = if ($Entry.category -eq 'failed_login') {
+            [System.Net.Mail.MailPriority]::High
+        } else {
+            [System.Net.Mail.MailPriority]::Normal
+        }
+
+        $plainView = [System.Net.Mail.AlternateView]::CreateAlternateViewFromString($plainText, [System.Text.Encoding]::UTF8, 'text/plain')
+        $htmlView = [System.Net.Mail.AlternateView]::CreateAlternateViewFromString($htmlBody, [System.Text.Encoding]::UTF8, 'text/html')
+
+        if ($hasPhoto) {
+            $linked = New-Object System.Net.Mail.LinkedResource($PhotoPath, 'image/jpeg')
+            $linked.ContentId = $cid
+            $linked.ContentType.Name = [System.IO.Path]::GetFileName($PhotoPath)
+            $linked.TransferEncoding = [System.Net.Mime.TransferEncoding]::Base64
+            $htmlView.LinkedResources.Add($linked)
+
+            # Also attach the JPEG so mobile/desktop clients allow one-tap Save Image
+            $att = New-Object System.Net.Mail.Attachment($PhotoPath, 'image/jpeg')
+            $att.Name = [System.IO.Path]::GetFileName($PhotoPath)
+            $mail.Attachments.Add($att)
+        }
+
+        $mail.AlternateViews.Add($plainView)
+        $mail.AlternateViews.Add($htmlView)
+
+        $smtp = New-Object System.Net.Mail.SmtpClient($SmtpHost, $Port)
+        $smtp.EnableSsl = $UseStartTls
+        $smtp.Timeout = 20000
+        $smtp.DeliveryMethod = [System.Net.Mail.SmtpDeliveryMethod]::Network
+        $smtp.UseDefaultCredentials = $false
+        $smtp.Credentials = $NetworkCredential
+        $smtp.Send($mail)
+    } finally {
+        if ($smtp) { $smtp.Dispose() }
+        if ($mail) { $mail.Dispose() }
+    }
 }
 
 function Send-McpEmailAlert {
@@ -382,6 +467,40 @@ function Send-WatchAlert {
                 }
             } catch {
                 $errMsg = "MCP email alert failed: $($_.Exception.Message)"
+                Write-Warning $errMsg
+                if ($alertLog) {
+                    Add-Content -LiteralPath $alertLog -Value "$([DateTimeOffset]::Now.ToString('o')) [ERR] $errMsg" -Encoding UTF8 -ErrorAction SilentlyContinue
+                }
+            }
+        }
+    }
+
+    if ($Config.alerts.PSObject.Properties['smtp'] -and $Config.alerts.smtp.enabled -and $Config.alerts.smtp.host) {
+        $smtpPass = if ($Secrets.PSObject.Properties['smtpPassword']) { $Secrets.smtpPassword } else { '' }
+        $smtpTo = @($Config.alerts.smtp.to)
+        $smtpUser = if ($Config.alerts.smtp.username) { $Config.alerts.smtp.username } else { $Config.alerts.smtp.from }
+        $smtpFrom = if ($Config.alerts.smtp.from) { $Config.alerts.smtp.from } else { $smtpUser }
+        $smtpPort = if ($Config.alerts.smtp.port) { [int]$Config.alerts.smtp.port } else { 587 }
+        $smtpTls = if ($Config.alerts.smtp.PSObject.Properties['useStartTls']) { [bool]$Config.alerts.smtp.useStartTls } else { $true }
+        $smtpPhoto = if ($Config.alerts.smtp.attachPhoto) { $attachPhoto } else { '' }
+
+        if ($smtpPass -and $smtpUser -and $smtpTo.Count -gt 0) {
+            try {
+                $netCred = New-Object System.Net.NetworkCredential($smtpUser, $smtpPass)
+                Send-SmtpEmailAlert `
+                    -SmtpHost $Config.alerts.smtp.host `
+                    -Port $smtpPort `
+                    -UseStartTls $smtpTls `
+                    -NetworkCredential $netCred `
+                    -From $smtpFrom `
+                    -To $smtpTo `
+                    -Entry $Entry `
+                    -PhotoPath $smtpPhoto
+                if ($alertLog) {
+                    Add-Content -LiteralPath $alertLog -Value "$([DateTimeOffset]::Now.ToString('o')) [OK] smtp sent to $($smtpTo -join ',') (photo=$([bool]$smtpPhoto))" -Encoding UTF8 -ErrorAction SilentlyContinue
+                }
+            } catch {
+                $errMsg = "SMTP email alert failed: $($_.Exception.Message)"
                 Write-Warning $errMsg
                 if ($alertLog) {
                     Add-Content -LiteralPath $alertLog -Value "$([DateTimeOffset]::Now.ToString('o')) [ERR] $errMsg" -Encoding UTF8 -ErrorAction SilentlyContinue
