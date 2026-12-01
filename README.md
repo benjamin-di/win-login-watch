@@ -11,8 +11,52 @@ Unlike most Windows login monitors that only watch Security Event `4625`, **win-
 Inspect your recent Windows Hello sign-ins and failed PIN attempts right now without installing anything:
 
 ```powershell
-.\scripts\Show-Log.ps1 -Live
+powershell -ExecutionPolicy Bypass -File .\win-login-watch.ps1 log -Live
 ```
+
+---
+
+## Quickstart (Guided Setup — Recommended)
+
+Open an **Administrator** PowerShell window in the cloned (or unzipped) folder and run:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\win-login-watch.ps1 setup
+```
+
+The interactive wizard will:
+1. Enable Windows Security audit policies (using language-independent GUIDs — works on any Windows language).
+2. Create the ACL-hardened `C:\ProgramData\win-login-watch\` folder and unblock scripts automatically.
+3. Optionally install & pin `ffmpeg`, then test both Session 1 and `SYSTEM` (Session 0) webcam capture.
+4. Prompt for your alert channel (**SMTP Email**, **Telegram**, **Webhook / ntfy**, or **Local only**) using masked secret input (never saved in shell history) and send a live test alert.
+
+### Everyday Commands
+
+```powershell
+.\win-login-watch.ps1 status                 # Health check (auditpol, tasks, cameras, alerts, disk)
+.\win-login-watch.ps1 log                    # Recent logins & failed attempts
+.\win-login-watch.ps1 log -FailedOnly -Detailed
+.\win-login-watch.ps1 report                 # Open visual dark/light HTML timeline with photo thumbnails
+.\win-login-watch.ps1 test                   # Re-test webcam capture + alert delivery (Admin)
+.\win-login-watch.ps1 uninstall              # Remove tasks (add -PurgeData to also delete logs/photos)
+```
+
+<details>
+<summary><strong>60-Second Alert Setup Recipes (Gmail, Telegram, ntfy.sh)</strong></summary>
+
+- **Gmail App Password (inline photo inside HTML email):**
+  1. Go to [Google Account → Security → 2-Step Verification → App passwords](https://myaccount.google.com/apppasswords).
+  2. Create an app password named `win-login-watch` and copy the 16-character code.
+  3. In `setup`, choose `[1] Email via SMTP`, host `smtp.gmail.com`, port `587`, your Gmail address, and paste the App Password (masked).
+- **Telegram Bot (photo + caption to your phone):**
+  1. Message `@BotFather` → `/newbot` → copy the bot token.
+  2. Start a chat with your new bot, then open `https://api.telegram.org/bot<TOKEN>/getUpdates` to copy your numeric `chat.id`.
+  3. In `setup`, choose `[2] Telegram Bot`.
+- **ntfy.sh (10 seconds, zero account):**
+  1. Install the `ntfy` app on your phone and subscribe to a hard-to-guess topic name (e.g. `wlw-9f4c2a1b8e`).
+  2. In `setup`, choose `[3] Generic Webhook`, URL `https://ntfy.sh/wlw-9f4c2a1b8e`, format `text`.
+
+</details>
 
 ---
 

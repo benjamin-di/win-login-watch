@@ -21,10 +21,11 @@ $userPhotosDir = Join-Path $DataDir 'user-photos'
 $binDir = Join-Path $DataDir 'bin'
 $configPath = Join-Path $DataDir 'config.json'
 
-Write-Host '[1/6] Enabling Windows Security audit policies...' -ForegroundColor Cyan
-& auditpol /set /subcategory:"Logon" /success:enable /failure:enable | Out-Null
-& auditpol /set /subcategory:"Credential Validation" /success:enable /failure:enable | Out-Null
-& auditpol /set /subcategory:"Other Logon/Logoff Events" /success:enable /failure:enable | Out-Null
+Write-Host '[1/6] Enabling Windows Security audit policies (language-independent GUIDs)...' -ForegroundColor Cyan
+# Logon, Credential Validation, Other Logon/Logoff Events
+& auditpol /set /subcategory:"{0CCE9215-69AE-11D9-BED3-505054503030}" /success:enable /failure:enable | Out-Null
+& auditpol /set /subcategory:"{0CCE923F-69AE-11D9-BED3-505054503030}" /success:enable /failure:enable | Out-Null
+& auditpol /set /subcategory:"{0CCE921C-69AE-11D9-BED3-505054503030}" /success:enable /failure:enable | Out-Null
 
 Write-Host "[2/6] Creating hardened data directory at $DataDir..." -ForegroundColor Cyan
 foreach ($dir in @($DataDir, $installSrcDir, $photosDir, $userPhotosDir, $binDir)) {
@@ -35,6 +36,8 @@ foreach ($dir in @($DataDir, $installSrcDir, $photosDir, $userPhotosDir, $binDir
 
 # Copy scripts into ProgramData so SYSTEM never depends on a user-profile repo path
 Copy-Item -Path (Join-Path $srcDir '*.ps1') -Destination $installSrcDir -Force
+# Clear Mark-of-the-Web (Zone.Identifier) for users who downloaded the GitHub ZIP
+Get-ChildItem -LiteralPath $installSrcDir -Filter '*.ps1' | Unblock-File -ErrorAction SilentlyContinue
 
 # Harden root DataDir: SYSTEM + Administrators only, disable inheritance
 $acl = New-Object System.Security.AccessControl.DirectorySecurity

@@ -5,6 +5,7 @@ BeforeAll {
     . (Join-Path $repoRoot 'src\Common.ps1')
     . (Join-Path $repoRoot 'src\Capture-Webcam.ps1')
     . (Join-Path $repoRoot 'src\Send-Alert.ps1')
+    . (Join-Path $repoRoot 'src\Report.ps1')
 }
 
 Describe 'ConvertFrom-LoginEventXml' {
@@ -235,5 +236,48 @@ Describe 'Email alert formatting' {
         $html | Should -Match 'snap\.jpg'
         $html | Should -Match '2 in last 5 min'
         $html | Should -Match 'src="cid:webcam-photo"'
+    }
+}
+
+Describe 'Visual HTML report and thumbnailer' {
+    It 'downscales a JPEG thumbnail and embeds escaped entries in HTML report' {
+        Add-Type -AssemblyName System.Drawing
+        $imgPath = Join-Path $TestDrive 'wide.jpg'
+        $bmp = New-Object System.Drawing.Bitmap(800, 400)
+        $g = [System.Drawing.Graphics]::FromImage($bmp)
+        $g.Clear([System.Drawing.Color]::SteelBlue)
+        $bmp.Save($imgPath, [System.Drawing.Imaging.ImageFormat]::Jpeg)
+        $g.Dispose(); $bmp.Dispose()
+
+        $b64 = ConvertTo-ThumbnailBase64 -ImagePath $imgPath -MaxWidth 320
+        $b64 | Should -Not -BeNullOrEmpty
+
+        $bytes = [Convert]::FromBase64String($b64)
+        $ms = New-Object System.IO.MemoryStream(, $bytes)
+        $thumb = New-Object System.Drawing.Bitmap($ms)
+        $thumb.Width | Should -Be 320
+        $thumb.Height | Should -Be 160
+        $thumb.Dispose(); $ms.Dispose()
+
+        $entries = @(
+            [pscustomobject]@{
+                timestamp    = '2026-12-01T22:49:40+08:00'
+                category     = 'failed_login'
+                eventId      = 7001
+                authMethod   = 'Windows Hello'
+                username     = 'PC\<intruder>'
+                reason       = 'Invalid Windows Hello PIN'
+                wifiSsid     = 'CafeWiFi'
+                cameraStatus = 'captured'
+                cameraName   = 'Webcam'
+                photoPath    = $imgPath
+            }
+        )
+
+        $report = Format-LoginWatchHtmlReport -Entries $entries -MaxWidth 320
+        $report | Should -Match 'data:image/jpeg;base64,'
+        $report | Should -Match '&lt;intruder&gt;'
+        $report | Should -Match 'FAILED LOGIN'
+        $report | Should -Match 'CafeWiFi'
     }
 }
