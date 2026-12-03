@@ -118,16 +118,20 @@ if (-not $SkipUserCaptureTask) {
 Write-Host '[5/6] Registering Scheduled Task: \WinLoginWatch\SystemAudit (SYSTEM)...' -ForegroundColor Cyan
 $handlerPath = Join-Path $installSrcDir 'Handle-LoginEvent.ps1'
 
-$securitySelect = if ($LogLockEvents) {
-    "*[System[(EventID=4625 or EventID=4800 or EventID=4801)]] or (*[System[(EventID=4624)]] and *[EventData[Data[@Name='LogonType'] and (Data='2' or Data='7' or Data='10' or Data='11')]])"
+$unlockSelect = if ($LogLockEvents) {
+    "*[System[(EventID=4800 or EventID=4801)]]"
 } else {
-    "*[System[(EventID=4625 or EventID=4801)]] or (*[System[(EventID=4624)]] and *[EventData[Data[@Name='LogonType'] and (Data='2' or Data='7' or Data='10' or Data='11')]])"
+    "*[System[(EventID=4801)]]"
 }
+$logonSelect = "*[System[(EventID=4624 or EventID=4625)]] and *[EventData[(Data[@Name='LogonType']='2' or Data[@Name='LogonType']='7' or Data[@Name='LogonType']='10' or Data[@Name='LogonType']='11')]]"
+$suppressPlaceholder4625 = "*[System[(EventID=4625)]] and *[EventData[(Data[@Name='TargetUserName']='-' or Data[@Name='TargetUserName']='')]]"
 
 $systemSubXml = @"
 <QueryList>
   <Query Id="0" Path="Security">
-    <Select Path="Security">$securitySelect</Select>
+    <Select Path="Security">$logonSelect</Select>
+    <Select Path="Security">$unlockSelect</Select>
+    <Suppress Path="Security">$suppressPlaceholder4625</Suppress>
   </Query>
   <Query Id="1" Path="Microsoft-Windows-HelloForBusiness/Operational">
     <Select Path="Microsoft-Windows-HelloForBusiness/Operational">*[System[(EventID=7001 or EventID=5001)]]</Select>

@@ -103,14 +103,19 @@ function ConvertFrom-LoginEventXml {
     $subStatus = ''
     $reason = ''
     $sourceIp = ''
+    $processName = ''
     $lockoutCounter = $null
 
     switch ($channel) {
         'Security' {
-            $username = if ($data.ContainsKey('TargetUserName')) { $data['TargetUserName'] } else { '' }
-            $domain = if ($data.ContainsKey('TargetDomainName')) { $data['TargetDomainName'] } else { '' }
+            $rawUser = if ($data.ContainsKey('TargetUserName')) { $data['TargetUserName'].Trim() } else { '' }
+            $rawDomain = if ($data.ContainsKey('TargetDomainName')) { $data['TargetDomainName'].Trim() } else { '' }
+            $username = if ($rawUser -and $rawUser -ne '-') { $rawUser } else { '' }
+            $domain = if ($rawDomain -and $rawDomain -ne '-') { $rawDomain } else { '' }
             $logonType = if ($data.ContainsKey('LogonType')) { Resolve-LogonType $data['LogonType'] } else { '' }
             $sourceIp = if ($data.ContainsKey('IpAddress') -and $data['IpAddress'] -notin @('-', '::1', '127.0.0.1')) { $data['IpAddress'] } else { '' }
+            $rawProc = if ($data.ContainsKey('ProcessName')) { $data['ProcessName'].Trim() } else { '' }
+            $processName = if ($rawProc -and $rawProc -ne '-') { $rawProc } else { '' }
             $authMethod = if ($data.ContainsKey('AuthenticationPackageName')) { $data['AuthenticationPackageName'] } else { 'Security' }
 
             switch ($eventId) {
@@ -193,8 +198,29 @@ function ConvertFrom-LoginEventXml {
         subStatus       = $subStatus
         reason          = $reason
         sourceIp        = $sourceIp
+        processName     = $processName
         lockoutCounter  = $lockoutCounter
     }
+}
+
+function Test-ShouldIgnoreLoginEvent {
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory = $true)]
+        [pscustomobject]$Event
+    )
+
+    if ($Event.channel -eq 'Security' -and $Event.eventId -in @(4624, 4625)) {
+        $interactiveLogonTypes = @('Interactive', 'Unlock', 'RemoteInteractive (RDP)', 'CachedInteractive')
+        if ($Event.logonType -notin $interactiveLogonTypes) {
+            return $true
+        }
+        if ($Event.eventId -eq 4625 -and ([string]::IsNullOrWhiteSpace($Event.username) -or $Event.username -in @('-', '-\-'))) {
+            return $true
+        }
+    }
+    return $false
 }
 
 function Invoke-WithWatchLock {

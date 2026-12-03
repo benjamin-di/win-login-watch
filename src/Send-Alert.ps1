@@ -22,7 +22,14 @@ function Format-AlertMessage {
         "User: $($Entry.username)"
         "Method: $($Entry.authMethod) (Event $($Entry.eventId))"
     )
+    $logonTypeProp = $Entry.PSObject.Properties['logonType']
+    $logonTypeVal = if ($logonTypeProp) { [string]$logonTypeProp.Value } else { '' }
+    $processProp = $Entry.PSObject.Properties['processName']
+    $processVal = if ($processProp) { [string]$processProp.Value } else { '' }
+
     if ($Entry.reason) { $lines += "Reason: $($Entry.reason)" }
+    if ($logonTypeVal) { $lines += "Logon Type: $logonTypeVal" }
+    if ($processVal) { $lines += "Process: $processVal" }
     if ($Entry.failureStreak -and $Entry.failureStreak -gt 1) {
         $lines += "Recent failures (5m): $($Entry.failureStreak)"
     }
@@ -184,6 +191,10 @@ function Format-AlertEmailHtml {
     } else { '' }
     $wifi = ConvertTo-HtmlEncoded $Entry.wifiSsid
     $srcIp = ConvertTo-HtmlEncoded $Entry.sourceIp
+    $logonTypeProp = $Entry.PSObject.Properties['logonType']
+    $logonType = if ($logonTypeProp) { ConvertTo-HtmlEncoded ([string]$logonTypeProp.Value) } else { '' }
+    $processProp = $Entry.PSObject.Properties['processName']
+    $processName = if ($processProp) { ConvertTo-HtmlEncoded ([string]$processProp.Value) } else { '' }
     $camStatus = ConvertTo-HtmlEncoded $Entry.cameraStatus
     $camName = ConvertTo-HtmlEncoded $Entry.cameraName
     $photoLeaf = if ($Entry.photoPath) { ConvertTo-HtmlEncoded (Split-Path -Leaf $Entry.photoPath) } else { '' }
@@ -193,9 +204,15 @@ function Format-AlertEmailHtml {
     $rows += "<tr><td style='padding:8px 12px;color:#6b7280;font-weight:600;border-bottom:1px solid #e5e7eb;'>Time</td><td style='padding:8px 12px;color:#111827;border-bottom:1px solid #e5e7eb;'>$timestamp</td></tr>"
     $rows += "<tr><td style='padding:8px 12px;color:#6b7280;font-weight:600;border-bottom:1px solid #e5e7eb;'>User</td><td style='padding:8px 12px;color:#111827;border-bottom:1px solid #e5e7eb;'>$user</td></tr>"
     $rows += "<tr><td style='padding:8px 12px;color:#6b7280;font-weight:600;border-bottom:1px solid #e5e7eb;'>Auth Method</td><td style='padding:8px 12px;color:#111827;border-bottom:1px solid #e5e7eb;'>$method</td></tr>"
+    if ($logonType) {
+        $rows += "<tr><td style='padding:8px 12px;color:#6b7280;font-weight:600;border-bottom:1px solid #e5e7eb;'>Logon Type</td><td style='padding:8px 12px;color:#111827;border-bottom:1px solid #e5e7eb;'>$logonType</td></tr>"
+    }
     if ($reason) {
         $reasonVal = if ($statusCodes) { "$reason <span style='color:#6b7280;font-size:12px;'>($statusCodes)</span>" } else { $reason }
         $rows += "<tr><td style='padding:8px 12px;color:#6b7280;font-weight:600;border-bottom:1px solid #e5e7eb;'>Reason</td><td style='padding:8px 12px;color:#111827;border-bottom:1px solid #e5e7eb;'>$reasonVal</td></tr>"
+    }
+    if ($processName) {
+        $rows += "<tr><td style='padding:8px 12px;color:#6b7280;font-weight:600;border-bottom:1px solid #e5e7eb;'>Process</td><td style='padding:8px 12px;color:#111827;border-bottom:1px solid #e5e7eb;'><code>$processName</code></td></tr>"
     }
     if ($Entry.failureStreak -and $Entry.failureStreak -gt 0) {
         $rows += "<tr><td style='padding:8px 12px;color:#6b7280;font-weight:600;border-bottom:1px solid #e5e7eb;'>Failure Streak</td><td style='padding:8px 12px;color:#991b1b;font-weight:600;border-bottom:1px solid #e5e7eb;'>$($Entry.failureStreak) in last 5 min</td></tr>"

@@ -37,6 +37,42 @@ Describe 'ConvertFrom-LoginEventXml' {
         $res.logonType | Should -Be 'Interactive'
         $res.reason | Should -Be 'Wrong password'
         $res.sourceIp | Should -Be ''
+        $res.processName | Should -Be ''
+        Test-ShouldIgnoreLoginEvent -Event $res | Should -BeFalse
+    }
+
+    It 'normalizes placeholder user/domain and ignores non-interactive or anonymous Security 4625 events' {
+        $anonXml = @"
+<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'>
+  <System>
+    <EventID>4625</EventID>
+    <TimeCreated SystemTime='2026-12-03T04:04:24.9058646Z'/>
+    <EventRecordID>4428544</EventRecordID>
+    <Channel>Security</Channel>
+    <Computer>LaptopBD</Computer>
+  </System>
+  <EventData>
+    <Data Name='TargetUserName'>-</Data>
+    <Data Name='TargetDomainName'>-</Data>
+    <Data Name='LogonType'>2</Data>
+    <Data Name='Status'>0xc000006d</Data>
+    <Data Name='SubStatus'>0xc000006a</Data>
+    <Data Name='AuthenticationPackageName'>Negotiate</Data>
+    <Data Name='ProcessName'>C:\Windows\System32\svchost.exe</Data>
+    <Data Name='IpAddress'>-</Data>
+  </EventData>
+</Event>
+"@
+        $anon = ConvertFrom-LoginEventXml -EventXml $anonXml
+        $anon.username | Should -Be ''
+        $anon.processName | Should -Be 'C:\Windows\System32\svchost.exe'
+        Test-ShouldIgnoreLoginEvent -Event $anon | Should -BeTrue
+
+        $netXml = $anonXml.Replace("<Data Name='TargetUserName'>-</Data>", "<Data Name='TargetUserName'>benja</Data>").Replace("<Data Name='LogonType'>2</Data>", "<Data Name='LogonType'>3</Data>")
+        $net = ConvertFrom-LoginEventXml -EventXml $netXml
+        $net.username | Should -Be 'benja'
+        $net.logonType | Should -Be 'Network'
+        Test-ShouldIgnoreLoginEvent -Event $net | Should -BeTrue
     }
 
     It 'parses Windows Hello 7001 failed PIN event and annotates SYSTEM quirk' {
@@ -236,6 +272,40 @@ Describe 'Email alert formatting' {
         $html | Should -Match 'snap\.jpg'
         $html | Should -Match '2 in last 5 min'
         $html | Should -Match 'src="cid:webcam-photo"'
+    }
+
+    It 'includes Logon Type and Process in email HTML and text when present' {
+        $entry = [pscustomobject]@{
+            timestamp      = '2026-12-03T12:04:24+08:00'
+            computer       = 'LaptopBD'
+            channel        = 'Security'
+            eventId        = 4625
+            eventRecordId  = 4428544
+            category       = 'failed_login'
+            authMethod     = 'Negotiate'
+            username       = 'LaptopBD\benja'
+            logonType      = 'Interactive'
+            processName    = 'C:\Windows\System32\winlogon.exe'
+            reason         = 'Wrong password'
+            status         = '0xc000006d'
+            subStatus      = '0xc000006a'
+            sourceIp       = ''
+            lockoutCounter = $null
+            failureStreak  = 1
+            wifiSsid       = 'BD Wifi 5G'
+            cameraStatus   = 'captured'
+            cameraName     = 'Dell Webcam WB726'
+            photoPath      = ''
+        }
+
+        $html = Format-AlertEmailHtml -Entry $entry
+        $html | Should -Match 'Logon Type'
+        $html | Should -Match 'Interactive'
+        $html | Should -Match 'winlogon\.exe'
+
+        $txt = Format-AlertMessage -Entry $entry
+        $txt | Should -Match 'Logon Type: Interactive'
+        $txt | Should -Match 'Process: C:\\Windows\\System32\\winlogon\.exe'
     }
 }
 

@@ -41,6 +41,9 @@ if ($parsed.category -eq 'lock' -and -not $config.logLockEvents) {
 if ($parsed.category -eq 'other') {
     exit 0
 }
+if (Test-ShouldIgnoreLoginEvent -Event $parsed) {
+    exit 0
+}
 
 # In UserCapture (Session 1) mode, only capture photo on failed login / configured unlock and drop into user-writable photos dir
 if ($Mode -eq 'UserCapture') {
@@ -141,6 +144,7 @@ $entryToAlert = Invoke-WithWatchLock -ScriptBlock {
         subStatus      = $parsed.subStatus
         reason         = $parsed.reason
         sourceIp       = $parsed.sourceIp
+        processName    = $parsed.processName
         lockoutCounter = $parsed.lockoutCounter
         failureStreak  = $streak
         wifiSsid       = $wifi
